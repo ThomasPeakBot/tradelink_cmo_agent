@@ -228,7 +228,18 @@ export function buildMetrics(period: Period, now: Date, input: MetricInputs) {
   };
 }
 
-export async function loadMetricInputs(): Promise<MetricInputs> {
+// One malformed stored row must not take down every metric: skip it so that source degrades alone.
+function parseRows<T>(
+  rows: { data: unknown }[],
+  schema: { safeParse: (v: unknown) => { success: boolean; data?: T } },
+) {
+  return rows.flatMap((row) => {
+    const parsed = schema.safeParse(row.data);
+    return parsed.success ? [parsed.data as T] : [];
+  });
+}
+
+export async function loadMetricInputs(now = new Date()): Promise<MetricInputs> {
   const stripeConfig = stripeConfiguration();
   const social = async (provider: 'x' | 'instagram') => {
     const config = socialConfiguration(provider);
@@ -241,7 +252,7 @@ export async function loadMetricInputs(): Promise<MetricInputs> {
       : [];
     return {
       configured: !!config.accountId,
-      snapshots: rows.map((row) => socialSnapshotSchema.parse(row.data)),
+      snapshots: parseRows<SocialSnapshot>(rows, socialSnapshotSchema),
     };
   };
   const [stripeRows, dailyRows, x, instagram, affiliateAgg, affiliateReport] = await Promise.all([
@@ -257,7 +268,7 @@ export async function loadMetricInputs(): Promise<MetricInputs> {
           .then((rows) => rows.reverse())
       : Promise.resolve([]),
     db.dailyMetric.findMany({
-      where: { isDemo: false, date: { gte: new Date(Date.now() - 40 * 86400000) } },
+      where: { isDemo: false, date: { gte: new Date(now.getTime() - 40 * 86400000) } },
       orderBy: { date: 'asc' },
     }),
     social('x'),
@@ -279,7 +290,7 @@ export async function loadMetricInputs(): Promise<MetricInputs> {
   }
   return {
     stripeScopeConfigured: !!stripeConfig.scopeId,
-    stripeSnapshots: stripeRows.map((row) => stripeSnapshotSchema.parse(row.data)),
+    stripeSnapshots: parseRows<StripeSnapshot>(stripeRows, stripeSnapshotSchema),
     dailyMetrics: dailyRows.map((row) => ({
       date: row.date.toISOString().slice(0, 10),
       newSubs: row.newSubs,

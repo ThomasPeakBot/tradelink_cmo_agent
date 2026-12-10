@@ -9,7 +9,7 @@
 - Environment: `production` — `ccb1fbce-a8bf-4ac9-accb-08295b699fd5`
 - Web service: `web` — `81c43578-1d5f-455e-a18e-7171d7db1e4a`
 - Database: `Postgres` — `c00aa1ec-d2ca-4570-9cb1-17e4200749fd`, persistent Railway volume
-- Application source commit: `e5c6472` (CLI upload; no GitHub push or autodeploy source configured)
+- Application source: GitHub `ThomasPeakBot/tradelink_cmo_agent`, branch `main` (originally a CLI upload of `e5c6472`). Deploys are triggered manually and pinned to a reviewed commit; no deployment has been created automatically from a push (checked 2026-12-10).
 
 Railway successfully built and started deployment `b0534d82-a549-40c5-b23b-64bf3af855ec`. Its startup logs confirm the SQL migration applied, labeled demo data and administrator were initialized, and Next.js started. The Railway-managed domain reports `ACTIVE` and targets port 3000. Subsequent restarts have also started successfully using the same persistent PostgreSQL database. Deployment and configuration identifiers below are retained for maintenance.
 

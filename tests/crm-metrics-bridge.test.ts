@@ -247,6 +247,19 @@ describe('payload', () => {
       expect(text).not.toContain(secretish);
   });
 
+  it('skips a malformed stored snapshot instead of failing every metric', async () => {
+    fake.stripe = [stripeSnap('2026-12-10', ['cus_PII_A'])];
+    fake.social = [
+      { provider: 'x', data: { provider: 'x', corrupted: true } },
+      socialSnap('x', '2026-12-09', 900, []),
+    ];
+    const res = await GET(signed('period=day'));
+    expect(res.status).toBe(200);
+    const m = (await res.json()).metrics;
+    expect(m.active_subscriptions.value).toBe(1);
+    expect(m.x_followers).toMatchObject({ value: 900, as_of: '2026-12-09T05:00:00.000Z' });
+  });
+
   it('keeps a stored zero as zero but a missing count as null', async () => {
     fake.stripe = [stripeSnap('2026-12-10', [], { grossMrr: null })];
     const m = (await (await GET(signed('period=day'))).json()).metrics;

@@ -22,7 +22,8 @@ export async function GET(request: Request) {
   )
     return json({ error: 'invalid_period', allowed: ['day', 'week', 'month'] }, 400);
   try {
-    return json(buildMetrics(period, new Date(), await loadMetricInputs()), 200);
+    const now = new Date();
+    return json(buildMetrics(period, now, await loadMetricInputs(now)), 200);
   } catch {
     return json({ error: 'metrics_unavailable' }, 503);
   }
