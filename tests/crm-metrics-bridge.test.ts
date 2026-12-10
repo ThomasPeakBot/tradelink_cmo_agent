@@ -8,7 +8,7 @@ const fake = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/db', () => ({
   db: {
-    stripeSnapshot: { findMany: vi.fn(async () => fake.stripe) },
+    stripeSnapshot: { findMany: vi.fn(async () => [...fake.stripe].reverse()) }, // newest first, as queried
     dailyMetric: { findMany: vi.fn(async () => fake.daily) },
     socialSnapshot: {
       findMany: vi.fn(async ({ where }: { where: { provider: string } }) =>
@@ -20,6 +20,7 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 import { GET } from '../app/crm/v1/metrics/route';
+import { db } from '@/lib/db';
 import { canonicalQuery, resetReplayCache, sign } from '../lib/crm-bridge-auth';
 
 const secret = 'crm-bridge-fixture-secret-with-32-plus-chars';
@@ -230,6 +231,9 @@ describe('payload', () => {
       source: 'affiliate_leaderboard',
       detail: { affiliates_counted: 3, affiliates_held: 1 },
     });
+    expect(db.stripeSnapshot.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { date: 'desc' }, take: 40 }),
+    );
     const text = JSON.stringify(body);
     for (const secretish of [
       'cus_',
