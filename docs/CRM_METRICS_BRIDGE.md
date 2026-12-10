@@ -28,6 +28,8 @@ A GET has no body, so the **canonical query string** stands in for the body: the
 
 Checks, in order: flag (404) → secret configured (503) → headers present (401 `missing_headers`) → `|now - timestamp| <= 300` s (401 `expired`) → constant-time signature compare (401 `bad_signature`) → replay (401 `replayed`) → period valid and no other parameters (400 `invalid_period`). The period is checked only after authentication.
 
+Stripe snapshots are read newest-first, capped at 40 rows (one per UTC date), which covers the 30-day window plus its baseline day and always includes the latest snapshot.
+
 Replay protection: each accepted signature is remembered until its timestamp leaves the 300 s window and is rejected if seen again. The cache is per process; a replica set larger than one could accept the same signature once per replica within that window. The response is read-only aggregates, so this is accepted. Clients must sign every request with a fresh timestamp (retries included).
 
 Client example (Node):

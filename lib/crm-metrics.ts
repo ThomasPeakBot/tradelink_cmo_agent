@@ -114,7 +114,8 @@ export function buildMetrics(period: Period, now: Date, input: MetricInputs) {
       (d) => inWindow(d.date) && d.newSubs !== null && d.churned !== null,
     );
     const asOf = days.length
-      ? input.stripeSnapshots.find((s) => s.capturedAt.startsWith(days.at(-1)!.date))!.capturedAt
+      ? (input.stripeSnapshots.find((s) => s.capturedAt.startsWith(days.at(-1)!.date))
+          ?.capturedAt ?? null)
       : null;
     const detail = { days_with_data: days.length, days_in_period: window.days };
     const reason =
@@ -245,10 +246,15 @@ export async function loadMetricInputs(): Promise<MetricInputs> {
   };
   const [stripeRows, dailyRows, x, instagram, affiliateAgg, affiliateReport] = await Promise.all([
     stripeConfig.scopeId
-      ? db.stripeSnapshot.findMany({
-          where: { scopeId: stripeConfig.scopeId },
-          orderBy: { date: 'asc' },
-        })
+      ? // Newest 40 UTC-day rows (one per date): covers the 30-day window plus its baseline day
+        // and always keeps the latest snapshot, however stale.
+        db.stripeSnapshot
+          .findMany({
+            where: { scopeId: stripeConfig.scopeId },
+            orderBy: { date: 'desc' },
+            take: 40,
+          })
+          .then((rows) => rows.reverse())
       : Promise.resolve([]),
     db.dailyMetric.findMany({
       where: { isDemo: false, date: { gte: new Date(Date.now() - 40 * 86400000) } },
