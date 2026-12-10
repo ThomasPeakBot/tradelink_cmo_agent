@@ -206,7 +206,7 @@ Only aggregates leave the server. Not emitted: Stripe customer IDs, product IDs 
 
 Nothing below has been run. Production is Railway project `tradelink-cmo` (`5dcb62c9-93ad-4d51-a27a-6686a324b08b`), environment `production` (`ccb1fbce-a8bf-4ac9-accb-08295b699fd5`) and service `web` (`81c43578-1d5f-455e-a18e-7171d7db1e4a`), with 1 replica. The service builds from the GitHub repo through the Dockerfile. Auto-deploy is effectively off: every deploy is manual and pinned to a commit. Startup runs `db:migrate` → `db:bootstrap` → `next start`.
 
-**Scope warning.** Production was at `4b3c66d` when this was written. Any commit that contains this bridge also ships `2aae520` (#7) and `a3bc36f`, including migration `202610220001_planning_continuity`. That migration is additive: two `ADD COLUMN ... NOT NULL DEFAULT` on `TodayTask` plus a backfill `UPDATE` into the new column only. It has no DROP or type change and no constraint on existing columns. It runs in one transaction, and the old code ignores the new columns, so rolling back to `4b3c66d` stays compatible.
+**Scope.** Branch `fork/crm-metrics-bridge-live` is the live commit `4b3c66d` (deployment `ca70beb9`) plus only the bridge commits. It adds no migration, and it deliberately leaves out `2aae520` (#7, affiliate email timing) and `a3bc36f` (planning continuity, migration `202610220001_planning_continuity`), which are pending Thomas's review. Rolling back to `4b3c66d` is a pure code rollback.
 
 The deploy and rollback calls below go to Railway's public GraphQL API, `https://backboard.railway.com/graphql/v2`, with a Railway token (`Authorization: Bearer $RAILWAY_TOKEN`). In the agent cloud the proxy injects that token. `$SHA` is the exact reviewed 40-character commit.
 
@@ -229,7 +229,7 @@ curl -s -o /dev/null -w '%{http_code}\n' $BASE/api/health                      #
 curl -s -o /dev/null -w '%{http_code}\n' "$BASE/crm/v1/metrics?period=day"     # expect 404 (flag off)
 ```
 
-In the Railway deployment logs, check that `planning_continuity` was applied once ("Applied", or "Already applied" on later boots).
+In the Railway deployment logs, check that every migration reports "Already applied" (this branch adds none).
 
 ### 3. Enable (a separate decision)
 
@@ -254,4 +254,4 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://cmo.usetradelink.com/crm/v1/me
 ### Rollback
 
 - Bridge only: set `CRM_METRICS_BRIDGE_ENABLED` to anything but `true` (or remove it). The endpoint returns 404 after the automatic redeploy.
-- Whole release: roll back to the previous successful deployment with `mutation { deploymentRollback(id: "<previous deployment id>") }`, or with Railway MCP `redeploy` and `deploymentId`. The additive migration stays in place and is harmless to the older code.
+- Whole release: roll back to the previous successful deployment with `mutation { deploymentRollback(id: "<previous deployment id>") }`, or with Railway MCP `redeploy` and `deploymentId`. No schema change is involved.
