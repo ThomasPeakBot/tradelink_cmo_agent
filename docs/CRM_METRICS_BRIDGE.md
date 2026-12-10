@@ -201,3 +201,57 @@ Only aggregates leave the server. Not emitted: Stripe customer IDs, product IDs 
   }
 }
 ```
+
+## Deploy runbook (not executed)
+
+Nothing below has been run. Production is Railway project `tradelink-cmo` (`5dcb62c9-93ad-4d51-a27a-6686a324b08b`), environment `production` (`ccb1fbce-a8bf-4ac9-accb-08295b699fd5`) and service `web` (`81c43578-1d5f-455e-a18e-7171d7db1e4a`), with 1 replica. The service builds from the GitHub repo through the Dockerfile. Auto-deploy is effectively off: every deploy is manual and pinned to a commit. Startup runs `db:migrate` → `db:bootstrap` → `next start`.
+
+**Scope warning.** Production was at `4b3c66d` when this was written. Any commit that contains this bridge also ships `2aae520` (#7) and `a3bc36f`, including migration `202610220001_planning_continuity`. That migration is additive: two `ADD COLUMN ... NOT NULL DEFAULT` on `TodayTask` plus a backfill `UPDATE` into the new column only. It has no DROP or type change and no constraint on existing columns. It runs in one transaction, and the old code ignores the new columns, so rolling back to `4b3c66d` stays compatible.
+
+The deploy and rollback calls below go to Railway's public GraphQL API, `https://backboard.railway.com/graphql/v2`, with a Railway token (`Authorization: Bearer $RAILWAY_TOKEN`). In the agent cloud the proxy injects that token. `$SHA` is the exact reviewed 40-character commit.
+
+### 1. Dark deploy (flag unset, so `/crm/v1/metrics` returns 404; no variable changes)
+
+```sh
+SHA=<reviewed full sha>
+curl -sS https://backboard.railway.com/graphql/v2 -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $RAILWAY_TOKEN" \
+  -d "{\"query\":\"mutation { serviceInstanceDeployV2(serviceId: \\\"81c43578-1d5f-455e-a18e-7171d7db1e4a\\\", environmentId: \\\"ccb1fbce-a8bf-4ac9-accb-08295b699fd5\\\", commitSha: \\\"$SHA\\\") }\"}"
+# returns the new deployment id. Follow it with Railway MCP list-deployments / get-logs
+# until status SUCCESS and the /api/health check passes, which takes about 3–5 min.
+```
+
+### 2. Verify (dark)
+
+```sh
+BASE=https://cmo.usetradelink.com
+curl -s -o /dev/null -w '%{http_code}\n' $BASE/api/health                      # expect 200
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/crm/v1/metrics?period=day"     # expect 404 (flag off)
+```
+
+In the Railway deployment logs, check that `planning_continuity` was applied once ("Applied", or "Already applied" on later boots).
+
+### 3. Enable (a separate decision)
+
+Generate the secret where it is never printed or committed. Store it in the CRM's secret store and set it on Railway through the dashboard (web → Variables) or the API. Set `CRM_METRICS_BRIDGE_ENABLED=true` in the same change, which redeploys the service.
+
+```sh
+openssl rand -hex 32 > ./crm-bridge-secret && chmod 600 ./crm-bridge-secret   # local only; delete after handoff
+```
+
+Signed check (expect 200, then 401 unsigned):
+
+```sh
+node -e '
+const {createHmac}=require("crypto");const s=require("fs").readFileSync("./crm-bridge-secret","utf8").trim();
+const ts=Math.floor(Date.now()/1000)+"";const q="period=day";
+fetch("https://cmo.usetradelink.com/crm/v1/metrics?"+q,{headers:{"X-PeakBot-Timestamp":ts,
+"X-PeakBot-Signature":createHmac("sha256",s).update(ts+"."+q).digest("hex")}})
+.then(async r=>console.log(r.status,Object.keys((await r.json()).metrics||{})))'
+curl -s -o /dev/null -w '%{http_code}\n' "https://cmo.usetradelink.com/crm/v1/metrics?period=day"   # expect 401
+```
+
+### Rollback
+
+- Bridge only: set `CRM_METRICS_BRIDGE_ENABLED` to anything but `true` (or remove it). The endpoint returns 404 after the automatic redeploy.
+- Whole release: roll back to the previous successful deployment with `mutation { deploymentRollback(id: "<previous deployment id>") }`, or with Railway MCP `redeploy` and `deploymentId`. The additive migration stays in place and is harmless to the older code.
