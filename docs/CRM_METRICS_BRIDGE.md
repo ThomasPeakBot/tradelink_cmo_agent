@@ -92,6 +92,10 @@ Rolling UTC calendar days ending now: `day` = today (UTC), `week` = today and th
 - **x_followers, instagram_followers** (`social_snapshot`): follower count in the latest snapshot. `change_in_period` is the change since the latest snapshot captured before `window.start` (null if there is none).
 - **x_engagement, instagram_engagement** (`social_snapshot`): likes + comments + shares on sampled posts (latest snapshot, up to 50 posts) published inside the window, cumulative at capture time. Views are reported in `detail` only and are not added to the total. See [SOCIAL.md](SOCIAL.md) for sampling limits.
 
+### Unreadable rows
+
+A stored Stripe or social snapshot that fails schema validation is skipped, and the server logs only a count (`[crm-metrics] skipped N unreadable <table> row(s)`), never row content. If every stored row for a source is unreadable, its metrics are null with the reason "Stored snapshots exist but none is readable (no readable snapshot)." rather than "none stored".
+
 ### Verification status
 
 `verified` is `false` for every source today, because the repo's docs do not record a verified live source: STRIPE.md requires a successful live sync and reconciliation first, SOCIAL.md does not claim a verified live sync, AFFILIATE-EMAIL.md says no live affiliate integration is claimed, and `DailyMetric` rows are manual entries. Flip a source in `SOURCE_VERIFIED` (`lib/crm-metrics.ts`) only once its doc records verification.

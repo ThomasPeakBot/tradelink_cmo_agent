@@ -260,6 +260,23 @@ describe('payload', () => {
     expect(m.x_followers).toMatchObject({ value: 900, as_of: '2026-12-09T05:00:00.000Z' });
   });
 
+  it('says "no readable snapshot" when every stored row is malformed, logging only a count', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fake.stripe = [{ data: { corrupted: 'cus_PII_LEAK' } }];
+    fake.social = [{ provider: 'x', data: { provider: 'x', text: 'SECRET POST TEXT' } }];
+    const m = (await (await GET(signed('period=day'))).json()).metrics;
+    for (const key of ['active_subscriptions', 'gross_mrr_usd', 'x_followers', 'x_engagement']) {
+      expect(m[key].value).toBeNull();
+      expect(m[key].reason).toMatch(/no readable snapshot/);
+    }
+    expect(m.instagram_followers.reason).not.toMatch(/readable/);
+    const logged = warn.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(logged).toContain('skipped 1 unreadable StripeSnapshot row(s)');
+    expect(logged).toContain('skipped 1 unreadable SocialSnapshot(x) row(s)');
+    expect(logged).not.toMatch(/cus_|SECRET/);
+    warn.mockRestore();
+  });
+
   it('keeps a stored zero as zero but a missing count as null', async () => {
     fake.stripe = [stripeSnap('2026-12-10', [], { grossMrr: null })];
     const m = (await (await GET(signed('period=day'))).json()).metrics;

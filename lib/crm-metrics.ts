@@ -40,6 +40,8 @@ export type Metric = {
 export type MetricInputs = {
   stripeScopeConfigured: boolean;
   stripeSnapshots: StripeSnapshot[];
+  /** Stored rows that failed schema validation and were skipped. */
+  stripeUnreadable?: number;
   dailyMetrics: {
     date: string;
     newSubs: number;
@@ -48,7 +50,7 @@ export type MetricInputs = {
   }[];
   social: Record<
     'x' | 'instagram',
-    { configured: boolean; snapshots: SocialSnapshot[] } // newest first
+    { configured: boolean; snapshots: SocialSnapshot[]; unreadable?: number } // newest first
   >;
   affiliate: {
     affiliates: number;
@@ -98,9 +100,12 @@ export function buildMetrics(period: Period, now: Date, input: MetricInputs) {
   const latest = [...input.stripeSnapshots]
     .sort((a, b) => a.capturedAt.localeCompare(b.capturedAt))
     .at(-1);
-  const noStripe = input.stripeScopeConfigured
-    ? 'No Stripe snapshot has been stored for the configured TradeLink product scope.'
-    : 'Stripe product scope (STRIPE_PRODUCT_IDS) is not configured; no scoped snapshot exists.';
+  const unreadable = 'Stored snapshots exist but none is readable (no readable snapshot).';
+  const noStripe = input.stripeUnreadable
+    ? unreadable
+    : input.stripeScopeConfigured
+      ? 'No Stripe snapshot has been stored for the configured TradeLink product scope.'
+      : 'Stripe product scope (STRIPE_PRODUCT_IDS) is not configured; no scoped snapshot exists.';
   const stripePoint = (value: number | null | undefined, nullReason: string) =>
     latest
       ? metric('stripe_snapshot', value ?? null, latest.capturedAt, { reason: nullReason })
@@ -153,12 +158,14 @@ export function buildMetrics(period: Period, now: Date, input: MetricInputs) {
   }
 
   const socialMetrics = (provider: 'x' | 'instagram') => {
-    const { configured, snapshots } = input.social[provider];
+    const { configured, snapshots, unreadable: skipped } = input.social[provider];
     const latestSocial = snapshots[0];
     if (!latestSocial) {
-      const reason = configured
-        ? 'No successful social sync has been stored for the configured account.'
-        : 'Social account is not configured; no snapshot exists.';
+      const reason = skipped
+        ? unreadable
+        : configured
+          ? 'No successful social sync has been stored for the configured account.'
+          : 'Social account is not configured; no snapshot exists.';
       return {
         followers: metric('social_snapshot', null, null, { reason }),
         engagement: metric('social_snapshot', null, null, { reason }),
@@ -229,14 +236,19 @@ export function buildMetrics(period: Period, now: Date, input: MetricInputs) {
 }
 
 // One malformed stored row must not take down every metric: skip it so that source degrades alone.
+// Only the count and table are logged, never row content.
 function parseRows<T>(
   rows: { data: unknown }[],
   schema: { safeParse: (v: unknown) => { success: boolean; data?: T } },
+  label: string,
 ) {
-  return rows.flatMap((row) => {
+  const items = rows.flatMap((row) => {
     const parsed = schema.safeParse(row.data);
     return parsed.success ? [parsed.data as T] : [];
   });
+  const unreadable = rows.length - items.length;
+  if (unreadable) console.warn(`[crm-metrics] skipped ${unreadable} unreadable ${label} row(s)`);
+  return { items, unreadable };
 }
 
 export async function loadMetricInputs(now = new Date()): Promise<MetricInputs> {
@@ -252,7 +264,9 @@ export async function loadMetricInputs(now = new Date()): Promise<MetricInputs> 
       : [];
     return {
       configured: !!config.accountId,
-      snapshots: parseRows<SocialSnapshot>(rows, socialSnapshotSchema),
+      ...(({ items, unreadable }) => ({ snapshots: items, unreadable }))(
+        parseRows<SocialSnapshot>(rows, socialSnapshotSchema, `SocialSnapshot(${provider})`),
+      ),
     };
   };
   const [stripeRows, dailyRows, x, instagram, affiliateAgg, affiliateReport] = await Promise.all([
@@ -281,6 +295,7 @@ export async function loadMetricInputs(now = new Date()): Promise<MetricInputs> 
     }),
     db.report.findUnique({ where: { id: 'peakbot-affiliate-reporting' } }),
   ]);
+  const stripe = parseRows<StripeSnapshot>(stripeRows, stripeSnapshotSchema, 'StripeSnapshot');
   let held: number | null = null;
   try {
     const parsed = affiliateReport ? JSON.parse(affiliateReport.content) : null;
@@ -290,7 +305,8 @@ export async function loadMetricInputs(now = new Date()): Promise<MetricInputs> 
   }
   return {
     stripeScopeConfigured: !!stripeConfig.scopeId,
-    stripeSnapshots: parseRows<StripeSnapshot>(stripeRows, stripeSnapshotSchema),
+    stripeSnapshots: stripe.items,
+    stripeUnreadable: stripe.unreadable,
     dailyMetrics: dailyRows.map((row) => ({
       date: row.date.toISOString().slice(0, 10),
       newSubs: row.newSubs,
